@@ -235,20 +235,20 @@ module.exports = {
     },
     // Merge plain records in source order. The last array replaces earlier arrays.
     mergeDeep: function (target, ...sources) {
-        if (!isPlainObject(target)) return target;
+        if (!this.isPlainObject(target)) return target;
         // Apply later sources last, skipping non-record values.
         for (const source of sources) {
-            if (!isPlainObject(source)) continue;
+            if (!this.isPlainObject(source)) continue;
             // Enumerate own fields without allocating entry pairs.
             for (const key in source) {
                 if (!Object.hasOwn(source, key)) continue;
                 const value = source[key];
                 const inherited = !Object.hasOwn(target, key) && key in target;
                 // Establish the destination before recursion so setters can supply the record.
-                if (isPlainObject(value)) {
+                if (this.isPlainObject(value)) {
                     if (inherited) Object.defineProperty(target, key, { value: {}, enumerable: true, writable: true, configurable: true });
-                    else if (!isPlainObject(target[key])) target[key] = {};
-                    mergeDeep(target[key], value);
+                    else if (!this.isPlainObject(target[key])) target[key] = {};
+                    this.mergeDeep(target[key], value);
                 } else {
                     // Replace leaves directly, bypassing inherited setters.
                     if (inherited) Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
@@ -571,7 +571,7 @@ module.exports = {
         parse(...keys);
     },
     // Compare JSON containers recursively by member name, maintaining array order.
-    areEqualObjects: (obj1, obj2) => {
+    areEqualObjects: function (obj1, obj2) {
         if (obj1 === null || obj2 === null || typeof obj1 !== 'object' || typeof obj2 !== 'object') return false;
         if (Array.isArray(obj1) !== Array.isArray(obj2)) return false;
         if (Array.isArray(obj1) && obj1.length !== obj2.length) return false;
@@ -580,7 +580,7 @@ module.exports = {
         // Compare values directly so their string conversion methods are irrelevant.
         for (const key of keys) {
             if (!Object.prototype.propertyIsEnumerable.call(obj2, key)) return false;
-            if (obj1[key] !== obj2[key] && !areEqualObjects(obj1[key], obj2[key])) return false;
+            if (obj1[key] !== obj2[key] && !this.areEqualObjects(obj1[key], obj2[key])) return false;
         }
         return true;
     },
