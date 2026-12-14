@@ -7,8 +7,12 @@ module.exports = {
     arrayDuplicates: (array) => Array.isArray(array) && array.filter((item, index) => index !== array.indexOf(item)),
     // test if string is numeric
     isNumeric: (string) => !isNaN(parseFloat(string)) && isFinite(string),
-    // test if plain object
-    isPlainObject: (object) => object && typeof object === 'object' && (Object.getPrototypeOf(object) === Object.prototype || Object.getPrototypeOf(object) === null),
+    // Keep the plain-object test local so mergeDeep works as a standalone function.
+    isPlainObject: (value) => {
+        if (value === null || typeof value !== 'object') return false;
+        const proto = Object.getPrototypeOf(value);
+        return proto === Object.prototype || proto === null;
+    },
     // test if type is object but not array (shall be removed soon)
     isObjectNotArray: (object) => object && typeof object === 'object' && !Array.isArray(object),
     // test if array and has no object items
@@ -81,24 +85,33 @@ module.exports = {
             .split('/')
             .map((key) => (key.includes('~') ? key.replace(/~[01]/g, (match) => (match === '~1' ? '/' : '~')) : key));
     },
-    // split the object reference by corresponding delimiter and pass the keys array using spread operator
-    /**
-     *
-     * @function get
-     * @param {any} object - The root object from which to retrieve the value.
-     * @param {...PropertyKey} keys - The sequence of keys to follow in the object.
-     * @returns {any | undefined} - The value found at the nested path, or `undefined` if any key is missing.
-     *
-     */
-    get: function (/* object, ...keys */) {
-        let node = arguments[0];
-        for (let i = 1; i < arguments.length; ++i) {
-            if (node == null) return undefined;
-            node = node[arguments[i]];
-            if (node === undefined) return undefined;
+    // Follow own properties only; an absent step ends the lookup.
+    get: function (object, ...keys) {
+        // Preserve defined values including null at the final step.
+        for (const key of keys) {
+            if (object == null || !Object.hasOwn(object, key)) return undefined;
+            object = object[key];
         }
-        return node;
+        return object;
     },
+    // // split the object reference by corresponding delimiter and pass the keys array using spread operator
+    // /**
+    //  *
+    //  * @function get
+    //  * @param {any} object - The root object from which to retrieve the value.
+    //  * @param {...PropertyKey} keys - The sequence of keys to follow in the object.
+    //  * @returns {any | undefined} - The value found at the nested path, or `undefined` if any key is missing.
+    //  *
+    //  */
+    // get: function (/* object, ...keys */) {
+    //     let node = arguments[0];
+    //     for (let i = 1; i < arguments.length; ++i) {
+    //         if (node == null) return undefined;
+    //         node = node[arguments[i]];
+    //         if (node === undefined) return undefined;
+    //     }
+    //     return node;
+    // },
     // get: (object, ...keys) => {
     //     let node = object;
     //     for (let key of keys) {
@@ -108,20 +121,60 @@ module.exports = {
     //     }
     //     return node;
     // },
-    // set deep object key (the deepest primitive will not be overrided)
-    set: (value, object, ...keys) => {
-        if (!keys.length) return (object = value);
-        const key = keys.pop();
-        const target = keys.reduce((node, key) => {
-            try {
-                if (node[key] !== undefined) return node[key];
-                if (node[key] === undefined) return ((node[key] = {}), node[key]);
-            } catch (e) {
-                return undefined;
-            }
-        }, object);
-        if (target && typeof target === 'object') return ((target[key] = value) && true) || true;
+    // Resolve decoded location keys using strict object and array membership checks.
+    getJson: function (object, ...keys) {
+        // Only containers can have children; arrays expose indices and objects expose enumerable own members.
+        for (const key of keys) {
+            if (typeof key !== 'string' || object === null || typeof object !== 'object') return undefined;
+            if (Array.isArray(object)) {
+                if (!/^(0|[1-9][0-9]*)$/.test(key) || key >= object.length || !Object.hasOwn(object, key)) return undefined;
+            } else if (!Object.prototype.propertyIsEnumerable.call(object, key)) return undefined;
+            object = object[key];
+        }
+        return object;
     },
+    // Write a deep property, creating missing records and preserving scalar ancestors.
+    set: function (value, object) {
+        // Read path keys directly from arguments after the value and destination.
+        const end = arguments.length - 1;
+        if (end < 2) return value;
+        try {
+            // Follow own branches and bypass inherited setters when creating records.
+            for (let i = 2; i < end; i++) {
+                if (!object || typeof object !== 'object') return undefined;
+                const key = arguments[i];
+                if (Object.hasOwn(object, key)) {
+                    const child = object[key];
+                    object = child === undefined ? (object[key] = {}) : child;
+                } else if (key in object) {
+                    Object.defineProperty(object, key, { value: {}, enumerable: true, writable: true, configurable: true });
+                    object = object[key];
+                } else object = object[key] = {};
+            }
+        } catch {
+            return undefined;
+        }
+        // Preserve errors from the final write.
+        if (!object || typeof object !== 'object') return undefined;
+        const key = arguments[end];
+        if (Object.hasOwn(object, key) || !(key in object)) object[key] = value;
+        else Object.defineProperty(object, key, { value, enumerable: true, writable: true, configurable: true });
+        return true;
+    },
+    // // set deep object key (the deepest primitive will not be overrided)
+    // set: (value, object, ...keys) => {
+    //     if (!keys.length) return (object = value);
+    //     const key = keys.pop();
+    //     const target = keys.reduce((node, key) => {
+    //         try {
+    //             if (node[key] !== undefined) return node[key];
+    //             if (node[key] === undefined) return ((node[key] = {}), node[key]);
+    //         } catch (e) {
+    //             return undefined;
+    //         }
+    //     }, object);
+    //     if (target && typeof target === 'object') return ((target[key] = value) && true) || true;
+    // },
     // set deep object key (the deepest primitive will be overrided)
     setDeep: (value, object, ...keys) => {
         if (!keys.length) return (object = value);
@@ -160,7 +213,7 @@ module.exports = {
             else if (Array.isArray(object)) return object.map(cloneDeep);
             return Object.fromEntries(
                 Object.entries(object)
-                    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+                    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
                     .map(([key, value]) => [key, cloneDeep(value)]),
             );
         };
@@ -180,22 +233,47 @@ module.exports = {
         });
         return array.filter((n) => n);
     },
-    // returns merged objects, array keys are not merged instead the last array wins
+    // Merge plain records in source order. The last array replaces earlier arrays.
     mergeDeep: function (target, ...sources) {
-        if (!sources.length) return target;
-        const source = sources.shift();
-        if (this.isPlainObject(target) && this.isPlainObject(source)) {
+        if (!isPlainObject(target)) return target;
+        // Apply later sources last, skipping non-record values.
+        for (const source of sources) {
+            if (!isPlainObject(source)) continue;
+            // Enumerate own fields without allocating entry pairs.
             for (const key in source) {
-                if (this.isPlainObject(source[key])) {
-                    if (!this.isPlainObject(target[key])) Object.assign(target, { [key]: {} });
-                    this.mergeDeep(target[key], source[key]);
+                if (!Object.hasOwn(source, key)) continue;
+                const value = source[key];
+                const inherited = !Object.hasOwn(target, key) && key in target;
+                // Establish the destination before recursion so setters can supply the record.
+                if (isPlainObject(value)) {
+                    if (inherited) Object.defineProperty(target, key, { value: {}, enumerable: true, writable: true, configurable: true });
+                    else if (!isPlainObject(target[key])) target[key] = {};
+                    mergeDeep(target[key], value);
                 } else {
-                    Object.assign(target, { [key]: source[key] });
+                    // Replace leaves directly, bypassing inherited setters.
+                    if (inherited) Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+                    else target[key] = value;
                 }
             }
         }
-        return this.mergeDeep(target, ...sources);
+        return target;
     },
+    // // returns merged objects, array keys are not merged instead the last array wins
+    // mergeDeep: function (target, ...sources) {
+    //     if (!sources.length) return target;
+    //     const source = sources.shift();
+    //     if (this.isPlainObject(target) && this.isPlainObject(source)) {
+    //         for (const key in source) {
+    //             if (this.isPlainObject(source[key])) {
+    //                 if (!this.isPlainObject(target[key])) Object.assign(target, { [key]: {} });
+    //                 this.mergeDeep(target[key], source[key]);
+    //             } else {
+    //                 Object.assign(target, { [key]: source[key] });
+    //             }
+    //         }
+    //     }
+    //     return this.mergeDeep(target, ...sources);
+    // },
     // parser shoud return object or array of objects, null, undefined or nothing
     replaceDeep: function (parser, object, ...keys) {
         const parse = (...keys) => {
@@ -492,28 +570,38 @@ module.exports = {
         };
         parse(...keys);
     },
-    // test a - b objects equality. Comparing objects this way is slow and wrong, use with care.
+    // Compare JSON containers recursively by member name, maintaining array order.
     areEqualObjects: (obj1, obj2) => {
-        if (!(obj1 instanceof Object && obj2 instanceof Object)) return false;
-        let structure = (object) =>
-            Object.entries(object)
-                .sort()
-                .map((i) => {
-                    if (i[1] instanceof Object) i[1] = structure(i[1]);
-                    return i;
-                });
-        return JSON.stringify(structure(obj1)) === JSON.stringify(structure(obj2));
-    },
-    // faster than areEqualObjects
-    areEqualArrays: (arr1, arr2) => {
-        if (Array.isArray(arr1) && Array.isArray(arr2)) {
-            if (arr1.length !== arr2.length) return false;
-            for (let i = 0; i < arr1.length; i++) {
-                if (arr1[i] !== arr2[i]) return false;
-            }
-            return true;
+        if (obj1 === null || obj2 === null || typeof obj1 !== 'object' || typeof obj2 !== 'object') return false;
+        if (Array.isArray(obj1) !== Array.isArray(obj2)) return false;
+        if (Array.isArray(obj1) && obj1.length !== obj2.length) return false;
+        const keys = Object.keys(obj1);
+        if (keys.length !== Object.keys(obj2).length) return false;
+        // Compare values directly so their string conversion methods are irrelevant.
+        for (const key of keys) {
+            if (!Object.prototype.propertyIsEnumerable.call(obj2, key)) return false;
+            if (obj1[key] !== obj2[key] && !areEqualObjects(obj1[key], obj2[key])) return false;
         }
-        return false;
+        return true;
+    },
+    // // test a - b objects equality. Comparing objects this way is slow and wrong, use with care.
+    // areEqualObjects: (obj1, obj2) => {
+    //     if (!(obj1 instanceof Object && obj2 instanceof Object)) return false;
+    //     let structure = (object) =>
+    //         Object.entries(object)
+    //             .sort()
+    //             .map((i) => {
+    //                 if (i[1] instanceof Object) i[1] = structure(i[1]);
+    //                 return i;
+    //             });
+    //     return JSON.stringify(structure(obj1)) === JSON.stringify(structure(obj2));
+    // },
+    // shallow array comparison as a separate fast check.
+    areEqualArrays: (arr1, arr2) => {
+        if (!Array.isArray(arr1) || !Array.isArray(arr2) || arr1.length !== arr2.length) return false;
+        // Nested containers must be identical references for this shallow check.
+        for (let i = 0; i < arr1.length; i++) if (arr1[i] !== arr2[i]) return false;
+        return true;
     },
     // escape regExp special characters in order to find them literally
     escapeRegex: (string) => string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), // $& means the whole matched string
